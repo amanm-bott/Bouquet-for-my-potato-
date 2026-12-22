@@ -1,0 +1,474 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sunflower Bouquet</title>
+  <style>
+:root {
+  --bg: #05060a;
+  --text: #f4ecd8;
+  --muted: #b9ad93;
+  --accent: #f2b53a;
+  --btn-bg: rgba(242, 181, 58, 0.12);
+  --btn-border: rgba(242, 181, 58, 0.55);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="light"]) {
+    /* The bouquet is a dark scene, so it stays dark even on light systems. */
+    --bg: #05060a;
+    --text: #f4ecd8;
+    --muted: #b9ad93;
+  }
+}
+
+:root[data-theme="dark"] {
+  --bg: #05060a;
+  --text: #f4ecd8;
+  --muted: #b9ad93;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: Georgia, "Times New Roman", serif;
+  overflow: hidden;
+}
+
+.stage {
+  height: 100vh;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 24px 16px;
+  gap: 8px;
+}
+
+.intro {
+  text-align: center;
+  padding-top: 8px;
+}
+
+.intro h1 {
+  font-weight: normal;
+  font-size: clamp(1.6rem, 4vw, 2.4rem);
+  letter-spacing: 0.04em;
+  color: var(--accent);
+}
+
+.intro p {
+  margin-top: 6px;
+  font-style: italic;
+  font-size: clamp(0.95rem, 2.5vw, 1.1rem);
+  color: var(--muted);
+}
+
+.canvas-wrap {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  position: relative;
+}
+
+#bouquet {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.replay {
+  font: inherit;
+  font-size: 0.95rem;
+  color: var(--text);
+  background: var(--btn-bg);
+  border: 1px solid var(--btn-border);
+  border-radius: 999px;
+  padding: 8px 22px;
+  cursor: pointer;
+  transition: background 0.2s ease, transform 0.2s ease;
+}
+
+.replay:hover,
+.replay:focus-visible {
+  background: rgba(242, 181, 58, 0.25);
+  outline: none;
+}
+
+.replay:active {
+  transform: scale(0.97);
+}
+
+/* Phone width: keep a 16px side gutter, never scroll horizontally. */
+@media (max-width: 480px) {
+  .stage {
+    padding: 16px;
+  }
+}
+  </style>
+</head>
+<body>
+  <main class="stage">
+    <header class="intro">
+      <h1>Sunflower Bouquet</h1>
+      <p>Made with love, one petal at a time</p>
+    </header>
+
+    <div class="canvas-wrap">
+      <canvas id="bouquet" aria-label="Animated sunflower bouquet built from particles"></canvas>
+    </div>
+
+    <button id="replay" class="replay" type="button">Replay</button>
+  </main>
+
+  <script>
+(() => {
+  const canvas = document.getElementById("bouquet");
+  const ctx = canvas.getContext("2d");
+  const replayBtn = document.getElementById("replay");
+
+  const TAU = Math.PI * 2;
+  const rand = (a, b) => a + Math.random() * (b - a);
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const clamp = (v, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v));
+  const easeOutCubic = (t) => 1 - Math.pow(1 - t, 3);
+  const smooth = (t) => t * t * (3 - 2 * t);
+  const mix = (c1, c2) => {
+    const t = Math.random();
+    return [0, 1, 2].map((i) => lerp(c1[i], c2[i], t));
+  };
+
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  // Palette
+  const PETAL_A = [255, 214, 64];
+  const PETAL_B = [232, 160, 28];
+  const DISK_A = [96, 58, 18];
+  const DISK_B = [50, 28, 10];
+  const GREEN_A = [78, 160, 74];
+  const GREEN_B = [28, 88, 40];
+  const KRAFT_A = [214, 178, 124];
+  const KRAFT_B = [126, 90, 56];
+  const KRAFT_DARK = [70, 48, 30];
+  const RIBBON_A = [240, 166, 52];
+  const RIBBON_B = [160, 92, 22];
+  const BREATH_A = [248, 244, 238];
+  const BREATH_B = [196, 214, 240];
+  const TEAL_A = [72, 214, 206];
+  const TEAL_B = [30, 128, 150];
+  const GOLD = [242, 192, 72];
+
+  // Coordinate space: x in about [-0.5, 0.5], y in about [-0.6, 0.7] (y grows downward).
+  const particles = [];   // assembled bouquet dots
+  const butterflies = []; // fluttering dots, drawn every frame
+
+  function addParticle(x, y, color, size, opts = {}) {
+    const ang = Math.random() * TAU;
+    const dist = rand(0.4, 1.0);
+    particles.push({
+      x,
+      y,
+      // Start scattered around and above the target, then stream in.
+      sx: x + Math.cos(ang) * dist,
+      sy: y + Math.sin(ang) * dist - 0.35,
+      color,
+      size,
+      delay: opts.delay ?? rand(0, 1.6),
+      dur: opts.dur ?? rand(1.8, 2.8),
+      curl: rand(-0.3, 0.3),
+      phase: Math.random() * TAU,
+      sway: opts.sway ?? 1,
+    });
+  }
+
+  // ---- Kraft paper wrap (cone that gathers at the stems) ----
+  const WRAP_TOP = -0.06;
+  const WRAP_BOTTOM = 0.66;
+  const wrapHalfWidth = (t) => 0.07 + 0.25 * Math.pow(1 - t, 1.7);
+
+  function buildWrap() {
+    for (let i = 0; i < 3400; i++) {
+      const t = Math.pow(Math.random(), 0.8);
+      const y = lerp(WRAP_TOP, WRAP_BOTTOM, t);
+      const u = rand(-1, 1);
+      const x = u * wrapHalfWidth(t) * (1 + 0.04 * Math.sin(t * 20));
+      const fold = 0.55 + 0.45 * Math.abs(Math.cos(u * Math.PI * 5));
+      const base = Math.random() < 0.5 ? KRAFT_A : KRAFT_B;
+      const c = mix(base, KRAFT_DARK).map((v) => v * fold);
+      addParticle(x, y, c, rand(0.9, 1.4), {
+        delay: rand(0, 0.8) + t * 0.8,
+        dur: 2.2,
+        sway: 0.25,
+      });
+    }
+  }
+
+  // ---- Ribbon bow ----
+  function ribbonLoop(cx, cy, rx, ry, rot, n, delay) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * TAU;
+      const k = Math.sqrt(Math.random()); // fill the loop, not just its edge
+      const ex = Math.cos(a) * rx * k;
+      const ey = Math.sin(a) * ry * k;
+      const x = cx + ex * Math.cos(rot) - ey * Math.sin(rot);
+      const y = cy + ex * Math.sin(rot) + ey * Math.cos(rot);
+      addParticle(x, y, mix(RIBBON_A, RIBBON_B), rand(0.9, 1.3), { delay, dur: 2.0, sway: 0.4 });
+    }
+  }
+
+  function ribbonTail(x0, y0, x1, y1, n, delay) {
+    for (let i = 0; i < n; i++) {
+      const t = Math.random();
+      const x = lerp(x0, x1, t) + rand(-0.012, 0.012) * (1 - t * 0.4);
+      const y = lerp(y0, y1, t) + rand(-0.01, 0.01);
+      addParticle(x, y, mix(RIBBON_A, RIBBON_B), rand(0.9, 1.3), { delay: delay + t * 0.4, dur: 2.0, sway: 0.4 });
+    }
+  }
+
+  function buildRibbon() {
+    const bowY = 0.28;
+    ribbonLoop(-0.12, bowY, 0.13, 0.07, -0.35, 260, 2.2);
+    ribbonLoop(0.12, bowY, 0.13, 0.07, 0.35, 260, 2.2);
+    ribbonLoop(0, bowY + 0.01, 0.035, 0.03, 0, 50, 2.2); // knot
+    ribbonTail(-0.01, bowY + 0.03, -0.09, 0.52, 180, 2.4);
+    ribbonTail(0.01, bowY + 0.03, 0.10, 0.50, 180, 2.4);
+  }
+
+  // ---- Sunflowers ----
+  const HEADS = [
+    { x: 0.0, y: -0.3, r: 0.17 },
+    { x: -0.18, y: -0.19, r: 0.13 },
+    { x: 0.18, y: -0.2, r: 0.13 },
+    { x: -0.09, y: -0.42, r: 0.12 },
+    { x: 0.1, y: -0.43, r: 0.12 },
+    { x: -0.3, y: -0.31, r: 0.1 },
+    { x: 0.31, y: -0.32, r: 0.1 },
+  ];
+
+  function buildSunflowers() {
+    HEADS.forEach((h, idx) => {
+      const delay = 0.8 + idx * 0.25;
+
+      // Dark seed disk
+      const diskCount = Math.round(90 + h.r * 300);
+      for (let i = 0; i < diskCount; i++) {
+        const a = Math.random() * TAU;
+        const k = Math.sqrt(Math.random()) * h.r * 0.34;
+        addParticle(h.x + Math.cos(a) * k, h.y + Math.sin(a) * k, mix(DISK_A, DISK_B), rand(0.9, 1.2), {
+          delay,
+          dur: 2.4,
+        });
+      }
+
+      // Petals: rays with a rounded petal profile
+      const PETALS = 18;
+      for (let p = 0; p < PETALS; p++) {
+        const a0 = (p / PETALS) * TAU + rand(-0.04, 0.04);
+        const steps = 12;
+        for (let s = 0; s < steps; s++) {
+          const sFrac = (s + Math.random()) / steps;
+          const rr = h.r * (0.36 + 0.64 * sFrac);
+          const width = h.r * 0.13 * Math.sin(Math.PI * clamp(sFrac * 1.05));
+          const off = (Math.random() * 2 - 1) * width;
+          const x = h.x + Math.cos(a0) * rr - Math.sin(a0) * off;
+          const y = h.y + Math.sin(a0) * rr + Math.cos(a0) * off;
+          addParticle(x, y, mix(PETAL_A, PETAL_B), rand(0.9, 1.3), {
+            delay: delay + sFrac * 0.4,
+            dur: 2.4,
+          });
+        }
+      }
+
+      // Leaves that sit around the lower side of each head
+      const leaves = 4;
+      for (let l = 0; l < leaves; l++) {
+        const a = rand(0.1 * Math.PI, 0.9 * Math.PI);
+        const dirX = Math.cos(a);
+        const dirY = Math.sin(a);
+        const base = h.r * 1.05;
+        const length = rand(0.14, 0.2);
+        const width = rand(0.035, 0.05);
+        const px = -dirY;
+        const py = dirX;
+        for (let i = 0; i < 40; i++) {
+          const s = Math.random();
+          const cx = h.x + dirX * (base + s * length);
+          const cy = h.y + dirY * (base + s * length);
+          const off = Math.sin(s * Math.PI) * width * rand(-1, 1);
+          addParticle(cx + px * off, cy + py * off, mix(GREEN_A, GREEN_B), rand(0.9, 1.2), {
+            delay: delay + 0.6 + s * 0.4,
+            dur: 2.4,
+            sway: 1.2,
+          });
+        }
+      }
+    });
+  }
+
+  // ---- Baby's breath (small white flowers) ----
+  function buildBreath() {
+    for (let i = 0; i < 180; i++) {
+      const h = HEADS[(Math.random() * HEADS.length) | 0];
+      const a = Math.random() * TAU;
+      const k = Math.sqrt(Math.random()) * h.r * 1.25;
+      addParticle(h.x + Math.cos(a) * k, h.y + Math.sin(a) * k, mix(BREATH_A, BREATH_B), rand(0.7, 1.0), {
+        delay: rand(3.2, 4.6),
+        dur: 1.6,
+        sway: 1.2,
+      });
+    }
+  }
+
+  // ---- Butterflies (drawn each frame so they can flap) ----
+  function makeButterfly(cx, cy, scale, flip, delay, phase, startX) {
+    const add = (dx, dy, color, size, wing, part) =>
+      butterflies.push({ dx: dx * scale * flip, dy: dy * scale, color, size, wing, part, cx, cy, delay, phase, startX });
+
+    // Upper wings
+    for (let i = 0; i < 220; i++) {
+      const side = Math.random() < 0.5 ? -1 : 1;
+      const a = Math.random() * TAU;
+      const k = Math.sqrt(Math.random());
+      const ex = Math.cos(a) * 0.07 * k;
+      const ey = Math.sin(a) * 0.06 * k - 0.02;
+      const edge = k > 0.82;
+      add(side * 0.045 + ex * side, ey, edge ? GOLD : mix(TEAL_A, TEAL_B), rand(0.9, 1.3), side, "upper");
+    }
+    // Lower wings
+    for (let i = 0; i < 120; i++) {
+      const side = Math.random() < 0.5 ? -1 : 1;
+      const a = Math.random() * TAU;
+      const k = Math.sqrt(Math.random());
+      const ex = Math.cos(a) * 0.04 * k;
+      const ey = Math.sin(a) * 0.035 * k + 0.045;
+      const edge = k > 0.85;
+      add(side * 0.035 + ex * side, ey, edge ? GOLD : mix(TEAL_A, TEAL_B), rand(0.9, 1.2), side, "lower");
+    }
+    // Body
+    for (let i = 0; i < 12; i++) {
+      add(0, lerp(-0.05, 0.08, i / 11), [40, 40, 30], 1.1, 0, "body");
+    }
+  }
+
+  function buildButterflies() {
+    makeButterfly(0.33, -0.56, 1.0, 1, 4.2, 0.0, 0.8);
+    makeButterfly(-0.4, -0.64, 0.7, -1, 4.6, 1.7, -0.8);
+  }
+
+  // ---- Setup ----
+  function build() {
+    particles.length = 0;
+    butterflies.length = 0;
+    buildWrap();
+    buildRibbon();
+    buildSunflowers();
+    buildBreath();
+    buildButterflies();
+  }
+
+  // ---- Layout and drawing ----
+  let W = 0;
+  let H = 0;
+  let DPR = 1;
+  let S = 1; // pixels per unit
+
+  function resize() {
+    const rect = canvas.getBoundingClientRect();
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = rect.width;
+    H = rect.height;
+    canvas.width = Math.round(W * DPR);
+    canvas.height = Math.round(H * DPR);
+    // Fit the bouquet's ~1.0 x 1.3 unit footprint into the box
+    S = Math.max(40, Math.min(W / 1.0, H / 1.45));
+  }
+
+  const project = (x, y) => [W / 2 + x * S, H * 0.5 + (y + 0.02) * S];
+
+  let startTime = performance.now();
+  function restart() {
+    startTime = performance.now();
+  }
+
+  function frame(now) {
+    const time = reduceMotion ? 999 : (now - startTime) / 1000;
+
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    ctx.globalCompositeOperation = "lighter";
+
+    const dotScale = S * 0.0048;
+
+    // Assembled particles
+    for (const p of particles) {
+      const local = clamp((time - p.delay) / p.dur);
+      const e = easeOutCubic(local);
+      const arc = Math.sin(local * Math.PI);
+      let x = lerp(p.sx, p.x, e) + arc * p.curl * 0.25;
+      let y = lerp(p.sy, p.y, e) - arc * 0.04;
+
+      // Gentle breeze once settled
+      const settle = smooth(clamp((time - p.delay - p.dur) / 1.0));
+      if (settle > 0) {
+        x += Math.sin(time * 0.9 + p.phase + p.y * 2) * 0.008 * p.sway * settle * clamp(p.y + 0.5);
+        y += Math.cos(time * 0.7 + p.phase) * 0.003 * p.sway * settle;
+      }
+
+      if (local <= 0) continue;
+      const [sx, sy] = project(x, y);
+      const alpha = clamp(local * 2.5) * 0.92;
+      ctx.fillStyle = `rgba(${p.color[0] | 0},${p.color[1] | 0},${p.color[2] | 0},${alpha})`;
+      const r = Math.max(1, p.size * dotScale);
+      ctx.fillRect(sx, sy, r, r);
+    }
+
+    // Butterflies: fly in, then hover and flap
+    for (const b of butterflies) {
+      const arrive = easeOutCubic(clamp((time - b.delay) / 2.4));
+      if (arrive <= 0) continue;
+      const bx = lerp(b.startX, b.cx, arrive) + Math.sin(time * 0.5 + b.phase) * 0.02;
+      const by = b.cy + Math.sin(time * 0.9 + b.phase) * 0.015;
+      const flap = b.wing === 0 ? 1 : 0.25 + 0.75 * Math.abs(Math.cos(time * 7 + b.phase));
+      const x = bx + b.dx * flap;
+      const y = by + b.dy;
+      const [sx, sy] = project(x, y);
+      const alpha = arrive * 0.95;
+      ctx.fillStyle = `rgba(${b.color[0] | 0},${b.color[1] | 0},${b.color[2] | 0},${alpha})`;
+      const r = Math.max(1, b.size * dotScale * 0.8);
+      ctx.fillRect(sx, sy, r, r);
+    }
+
+    ctx.globalCompositeOperation = "source-over";
+    requestAnimationFrame(frame);
+  }
+
+  let resizeTimer = null;
+  window.addEventListener("resize", () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(resize, 120);
+  });
+
+  replayBtn.addEventListener("click", restart);
+
+  build();
+  resize();
+  restart();
+  requestAnimationFrame(frame);
+})();
+  </script>
+</body>
+</html>
