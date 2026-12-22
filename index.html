@@ -12,6 +12,7 @@
   --accent: #f2b53a;
   --btn-bg: rgba(242, 181, 58, 0.12);
   --btn-border: rgba(242, 181, 58, 0.55);
+  --drift-color: #ff9ec4; /* colour of the floating words */
 }
 
 @media (prefers-color-scheme: light) {
@@ -91,6 +92,50 @@ body {
   display: block;
 }
 
+/* Floating words in the background */
+.drift {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.drift span {
+  position: absolute;
+  white-space: nowrap;
+  font-family: Georgia, "Times New Roman", serif;
+  font-style: italic;
+  color: var(--drift-color);
+  opacity: 0;
+  animation-name: drift-up;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes drift-up {
+  0% {
+    transform: translate(0, 0);
+    opacity: 0;
+  }
+  15% {
+    opacity: var(--peak, 0.5);
+  }
+  85% {
+    opacity: var(--peak, 0.5);
+  }
+  100% {
+    transform: translate(var(--dx, 20px), calc(-1 * var(--rise, 120vh)));
+    opacity: 0;
+  }
+}
+
+.stage {
+  position: relative;
+  z-index: 1;
+}
+
 .replay {
   font: inherit;
   font-size: 0.95rem;
@@ -122,6 +167,8 @@ body {
   </style>
 </head>
 <body>
+  <div class="drift" id="drift" aria-hidden="true"></div>
+
   <main class="stage">
     <header class="intro">
       <h1>Sunflower Bouquet</h1>
@@ -402,10 +449,91 @@ body {
   let startTime = performance.now();
   function restart() {
     startTime = performance.now();
+    fireworks.length = 0;
+    nextBurst = FIREWORKS_START;
   }
 
+  // ---- Fireworks, launched after the flowers have formed ----
+  const FIREWORKS_START = 7.5; // seconds after restart
+  const FIREWORK_COLORS = [
+    [255, 214, 64],
+    [255, 130, 80],
+    [120, 220, 255],
+    [220, 150, 255],
+    [255, 255, 255],
+  ];
+  const fireworks = [];
+  let nextBurst = FIREWORKS_START;
+
+  function spawnBurst() {
+    const cx = rand(-0.42, 0.42);
+    const cy = rand(-0.75, -0.3);
+    const base = FIREWORK_COLORS[(Math.random() * FIREWORK_COLORS.length) | 0];
+    const count = 60 + ((Math.random() * 40) | 0);
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * TAU;
+      const v = rand(0.12, 0.42);
+      fireworks.push({
+        x: cx,
+        y: cy,
+        vx: Math.cos(a) * v,
+        vy: Math.sin(a) * v,
+        life: 0,
+        maxLife: rand(1.1, 2.0),
+        color: Math.random() < 0.25 ? [255, 255, 255] : base,
+        size: rand(0.9, 1.4),
+      });
+    }
+  }
+
+  function updateFireworks(dt, time) {
+    if (!reduceMotion && time >= nextBurst) {
+      spawnBurst();
+      if (Math.random() < 0.35) spawnBurst();
+      nextBurst = time + rand(1.6, 3.0);
+    }
+    for (const f of fireworks) {
+      f.life += dt;
+      const drag = Math.exp(-1.5 * dt);
+      f.vx *= drag;
+      f.vy *= drag;
+      f.vy += 0.3 * dt; // gentle fall (y grows downward)
+      f.x += f.vx * dt;
+      f.y += f.vy * dt;
+    }
+    for (let i = fireworks.length - 1; i >= 0; i--) {
+      if (fireworks[i].life >= fireworks[i].maxLife) fireworks.splice(i, 1);
+    }
+  }
+
+  // ---- Floating words in the background ----
+  // Edit this list to change the words.
+  const WORDS = ["choas", "princess", "potato", "baccha", "bestie", "love", "forever", "bloom", "sunflower", "hugs", "stay", "my bestie", "🌻"];
+
+  function buildDrift() {
+    const layer = document.getElementById("drift");
+    if (!layer || reduceMotion) return;
+    const COUNT = 26;
+    for (let i = 0; i < COUNT; i++) {
+      const el = document.createElement("span");
+      el.textContent = WORDS[i % WORDS.length];
+      el.style.left = `${rand(-5, 95)}%`;
+      el.style.top = `${rand(40, 105)}%`;
+      el.style.fontSize = `${rand(1, 1.7)}rem`;
+      el.style.setProperty("--peak", rand(0.4, 0.65).toFixed(2));
+      el.style.setProperty("--dx", `${rand(-40, 40).toFixed(0)}px`);
+      el.style.setProperty("--rise", `${rand(90, 140).toFixed(0)}vh`);
+      el.style.animationDuration = `${rand(14, 26).toFixed(1)}s`;
+      el.style.animationDelay = `${(-rand(0, 26)).toFixed(1)}s`; // start mid-way so words are already spread out
+      layer.appendChild(el);
+    }
+  }
+
+  let lastNow = null;
   function frame(now) {
     const time = reduceMotion ? 999 : (now - startTime) / 1000;
+    const dt = lastNow === null ? 0 : Math.min(0.05, (now - lastNow) / 1000);
+    lastNow = now;
 
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     ctx.clearRect(0, 0, W, H);
@@ -452,6 +580,19 @@ body {
       ctx.fillRect(sx, sy, r, r);
     }
 
+    // Fireworks
+    if (!reduceMotion) {
+      updateFireworks(dt, time);
+      const fwScale = S * 0.004;
+      for (const f of fireworks) {
+        const [sx, sy] = project(f.x, f.y);
+        const alpha = (1 - f.life / f.maxLife) * 0.95;
+        ctx.fillStyle = `rgba(${f.color[0]},${f.color[1]},${f.color[2]},${alpha})`;
+        const r = Math.max(1.2, f.size * fwScale);
+        ctx.fillRect(sx, sy, r, r);
+      }
+    }
+
     ctx.globalCompositeOperation = "source-over";
     requestAnimationFrame(frame);
   }
@@ -465,6 +606,7 @@ body {
   replayBtn.addEventListener("click", restart);
 
   build();
+  buildDrift();
   resize();
   restart();
   requestAnimationFrame(frame);
